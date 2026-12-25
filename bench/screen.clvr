@@ -1,0 +1,15 @@
+// Builds a list screen as JSON text: the work CleverLang does before the app draws anything.
+export fun screen(rows: U64, tick: U64): Bytes {
+  var o = Bytes.withCapacity(rows * 64u64)
+  o.append(b"[")
+  for (i in 0u64 until rows) {
+    if (i > 0u64) { o.append(b",") }
+    o.append(b"{\"type\":\"text\",\"text\":\"Item ")
+    strFmtU64(o, i)
+    o.append(b", tick ")
+    strFmtU64(o, tick)
+    o.append(b"\"}")
+  }
+  o.append(b"]")
+  o
+}

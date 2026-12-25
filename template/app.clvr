@@ -1,0 +1,78 @@
+package app
+
+@derive(Codec<Scale>)
+data Item(val id: U32, val name: String, val count: U32)
+
+// Everything the app remembers.
+@derive(Codec<Scale>)
+data State(val draft: String, val items: Buf<Item>, val nextId: U32)
+
+// Everything that can happen.
+@derive(Codec<Scale>)
+enum Msg { Type, Add, More(val id: U32), Less(val id: U32) }
+
+fun init(): State = State("", Buf<Item>(), 1)
+
+// Rules: small functions over unsigned numbers, each with a law.
+fun more(count: U32): U32 = if (count < 99) { count +% 1 } else { count }
+fun less(count: U32): U32 = if (count > 0) { count -% 1 } else { count }
+
+// Going below zero would wrap to 4294967295 and break this.
+law count_stays_in_range(count: U32):
+  count > 99 || (more(count) <= 99 && less(count) <= 99)
+  proof by bv
+
+// `text` is what the user typed, for an input's messages. It is empty for a tap.
+fun update(s: State, m: Msg, text: String): State {
+  var next = s
+  when (m) {
+    Msg.Type -> { next.draft = text }
+    Msg.Add -> {
+      if (next.draft.utf8.len > 0) {
+        val item = Item(next.nextId, next.draft.share(), 1)
+        next.items.push(item)
+        next.nextId = next.nextId +% 1
+        next.draft = ""
+      }
+    }
+    is Msg.More -> {
+      for (i in 0 until next.items.len) {
+        if (next.items[i].id == m.id) { next.items[i].count = more(next.items[i].count) }
+      }
+    }
+    // an item that reaches zero leaves the list
+    is Msg.Less -> {
+      var kept = Buf<Item>()
+      for (i in 0 until next.items.len) {
+        val item = next.items[i].share()
+        val count = if (item.id == m.id) { less(item.count) } else { item.count }
+        if (count > 0) { kept.push(Item(item.id, item.name.share(), count)) }
+      }
+      next.items = kept
+    }
+  }
+  next
+}
+
+fun Ui.view(&mut this, s: &State) {
+  row(gap = 12, pad = 16) {
+    image("https://reactnative.dev/img/tiny_logo.png", alt = "Logo", width = 40, height = 40)
+    text("Shopping", size = 32, bold = true)
+  }
+  row(gap = 8, pad = 16) {
+    input(s.draft, label = "Add an item", onChange = Msg.Type, onSubmit = Msg.Add, grow = true)
+    button("Add", onPress = Msg.Add)
+  }
+  scroll(gap = 8, pad = 16) {
+    if (s.items.len == 0) { text("Nothing here yet", color = 0x666666) }
+    val items = s.items.share()
+    for (item in items) {
+      row(key = item.id, gap = 12, pad = 12, bg = 0xF7F7FA, round = 12) {
+        text(item.name, size = 18, grow = true)
+        button("−", onPress = Msg.Less(item.id), label = "Less ${item.name}")
+        text("${item.count}", size = 18, bold = true)
+        button("+", onPress = Msg.More(item.id), label = "More ${item.name}")
+      }
+    }
+  }
+}

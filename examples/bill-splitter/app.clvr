@@ -1,0 +1,123 @@
+package app
+
+@derive(Codec<Scale>)
+data Person(val id: U32, val name: String)
+
+// Everything the app remembers. Money is in whole rupees.
+@derive(Codec<Scale>)
+data State(val draft: String, val people: Buf<Person>, val nextId: U32, val bill: U32, val tip: U32)
+
+// Everything that can happen.
+@derive(Codec<Scale>)
+enum Msg { Type, Add, Remove(val id: U32), Bill, TipUp, TipDown }
+
+fun init(): State = State("", Buf<Person>(), 1, 0, 0)
+
+// Rules: small functions over unsigned numbers, each with a law.
+fun limit_bill(typed: U32): U32 = if (typed <= 100000) { typed } else { 100000 }
+fun tip_up(tip: U32): U32 = if (tip < 30) { tip +% 5 } else { tip }
+fun tip_down(tip: U32): U32 = if (tip >= 5) { tip -% 5 } else { 0 }
+
+// Rounded up to a whole rupee. Safe for bill <= 100000 and tip <= 30.
+fun tip_amount(bill: U32, tip: U32): U32 = (bill *% tip +% 99) / 100
+
+// Each person's part, rounded up. people must be 1 to 100.
+fun share_of(total: U32, people: U32): U32 = (total +% people -% 1) / people
+
+law bill_is_what_was_typed_up_to_the_limit(typed: U32):
+  limit_bill(typed) <= 100000 && (typed > 100000 || limit_bill(typed) == typed)
+  proof by bv
+
+law tip_stays_on_steps(tip: U32):
+  tip > 30 || tip % 5 != 0 || (tip_up(tip) <= 30 && tip_up(tip) % 5 == 0 && tip_down(tip) % 5 == 0)
+  proof by bv
+
+// At least the exact tip, and less than a rupee more.
+law tip_is_exact_to_the_rupee(bill: U32, tip: U32):
+  bill > 100000 || tip > 30 || (tip_amount(bill, tip) *% 100 >= bill *% tip && tip_amount(bill, tip) *% 100 < bill *% tip +% 100)
+  proof by bv
+
+// The limit that shares_cover_the_total relies on.
+law total_stays_in_range(bill: U32, tip: U32):
+  bill > 100000 || tip > 30 || bill +% tip_amount(bill, tip) <= 130000
+  proof by bv
+
+law shares_cover_the_total(total: U32, people: U32):
+  people == 0 || total > 130000 || people > 100 || share_of(total, people) *% people >= total
+  proof by bv
+
+// Together the shares are less than one rupee per person above the total.
+law nobody_overpays(total: U32, people: U32):
+  people == 0 || total > 130000 || people > 100 || share_of(total, people) *% people < total +% people
+  proof by bv
+
+// `text` is what the user typed, for an input's messages. It is empty for a tap.
+fun update(s: State, m: Msg, text: String): State {
+  var next = s
+  when (m) {
+    Msg.Type -> { next.draft = text }
+    Msg.Add -> {
+      // 100 is as far as shares_cover_the_total reaches
+      if (next.draft.utf8.len > 0 && next.people.len < 100) {
+        val person = Person(next.nextId, next.draft.share())
+        next.people.push(person)
+        next.nextId = next.nextId +% 1
+        next.draft = ""
+      }
+    }
+    is Msg.Remove -> {
+      var kept = Buf<Person>()
+      for (i in 0 until next.people.len) {
+        val person = next.people[i].share()
+        if (person.id != m.id) { kept.push(Person(person.id, person.name.share())) }
+      }
+      next.people = kept
+    }
+    Msg.Bill -> { next.bill = limit_bill(toNumber(text)) }
+    Msg.TipUp -> { next.tip = tip_up(next.tip) }
+    Msg.TipDown -> { next.tip = tip_down(next.tip) }
+  }
+  next
+}
+
+fun Ui.view(&mut this, s: &State) {
+  val tip = tip_amount(s.bill, s.tip)
+  val total = s.bill +% tip
+  column(gap = 12, pad = 16) {
+    text("Split the bill", size = 30, bold = true)
+    column(gap = 8, pad = 12, bg = 0xF7F7FA, round = 12) {
+      row(gap = 8) {
+        text("Bill ₹", size = 24, bold = true)
+        number(s.bill, label = "Bill in rupees", onChange = Msg.Bill, grow = true)
+      }
+      row(gap = 8, align = Align.Center) {
+        text("Tip ${s.tip}%", size = 18, grow = true)
+        button("−", onPress = Msg.TipDown, label = "Less tip")
+        button("+", onPress = Msg.TipUp, label = "More tip")
+      }
+    }
+    row(gap = 8) {
+      input(s.draft, label = "Name", onChange = Msg.Type, onSubmit = Msg.Add, grow = true)
+      button("Add", onPress = Msg.Add, label = "Add person")
+    }
+  }
+  scroll(gap = 8, pad = 16) {
+    val people = s.people.share()
+    for (person in people) {
+      row(key = person.id, gap = 12, pad = 12, align = Align.Center, bg = 0xF7F7FA, round = 12) {
+        text(person.name, size = 18, grow = true)
+        button("Remove", onPress = Msg.Remove(person.id), label = "Remove ${person.name}")
+      }
+    }
+  }
+  column(gap = 4, pad = 16) {
+    text("Tip amount ₹${tip}", color = 0x666666)
+    text("Total with tip ₹${total}", size = 18)
+    if (s.people.len == 0) {
+      text("Add a person to split the bill", color = 0x666666)
+    } else {
+      val each = share_of(total, s.people.len.checkedU32())
+      text("Each pays ₹${each}", size = 24, bold = true)
+    }
+  }
+}

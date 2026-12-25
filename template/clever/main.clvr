@@ -1,0 +1,37 @@
+package app
+
+// What the host calls. The state crosses as bytes, because CleverLang 0.4.2 can't export a
+// record that holds text or lists.
+private fun load(state: &Bytes): State {
+  val r = State.decode(state, 0u64)
+  when (r) {
+    is Ok -> r.value.value.share()
+    is Err -> init()
+  }
+}
+export fun cleverStart(): Bytes {
+  var o = Bytes()
+  init().encode(o)
+  o
+}
+// A message that doesn't decode leaves the state as it is.
+export fun cleverDispatch(state: &Bytes, msg: &Bytes, text: &Bytes): Bytes {
+  val s = load(state)
+  var o = Bytes()
+  val m = Msg.decode(msg, 0u64)
+  if (strIsUtf8(text)) {
+    var typed = Bytes()
+    typed.append(text)
+    when (m) {
+      is Ok -> { update(s, m.value.value, String(typed)).encode(o) }
+      is Err -> { s.encode(o) }
+    }
+  } else { s.encode(o) }
+  o
+}
+export fun cleverRender(state: &Bytes): Bytes {
+  var ui = Ui(Bytes.withCapacity(4096u64))
+  val s = load(state)
+  ui.screen { view(s) }
+  ui.o.share()
+}

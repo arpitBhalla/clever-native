@@ -1,0 +1,153 @@
+package app
+
+// CleverNative's components. Each writes one node of the screen as JSON for renderer.ts:
+// t = type, k = key, p = props, s = text, a = message for a tap or typing, e = message for
+// the return key, c = children.
+data Ui(val o: Bytes)
+
+enum Align { Start, Center, End, Stretch }
+
+fun Ui.sep(&mut this) {
+  if (this.o.len > 0u64 && this.o[this.o.len - 1u64] == 125u8) { this.o.append(b",") }
+}
+fun Ui.num(&mut this, name: &Bytes, v: U32) {
+  this.o.append(name)
+  strFmtU64(this.o, v.toU64())
+}
+fun Ui.str(&mut this, name: &Bytes, v: &String) {
+  this.o.append(name)
+  strFmtJson(this.o, v.utf8)
+}
+fun Ui.rgb(&mut this, name: &Bytes, c: U32) {
+  this.o.append(name)
+  this.o.append(b"\"#")
+  for (i in 0u32 until 6u32) { this.o.push(strHexDigit(((c >> (20u32 - i * 4u32)) & 15u32).truncU8())) }
+  this.o.append(b"\"")
+}
+// a message as an array of its encoded bytes; `dispatch` decodes it again
+fun Ui.msg(&mut this, name: &Bytes, m: &Msg) {
+  var e = Bytes()
+  m.encode(e)
+  this.o.append(name)
+  this.o.append(b"[")
+  for (i in 0u64 until e.len) {
+    if (i > 0u64) { this.o.append(b",") }
+    strFmtU64(this.o, e[i].toU64())
+  }
+  this.o.append(b"]")
+}
+fun Ui.open(&mut this, kind: &Bytes, key: U32) {
+  this.sep()
+  this.o.append(b"{\"t\":\"")
+  this.o.append(kind)
+  this.num(b"\",\"k\":", key)
+}
+fun Ui.box(&mut this, kind: &Bytes, key: U32, row: Bool, gap: U32, pad: U32, grow: Bool, align: Align, bg: U32, round: U32) {
+  this.open(kind, key)
+  this.num(b",\"p\":{\"gap\":", gap)
+  this.num(b",\"padding\":", pad)
+  if (row) { this.o.append(b",\"flexDirection\":\"row\"") }
+  if (grow) { this.o.append(b",\"flex\":1") }
+  if (round > 0u32) { this.num(b",\"borderRadius\":", round) }
+  this.o.append(when (align) {
+    Align.Start -> b",\"alignItems\":\"flex-start\""
+    Align.Center -> b",\"alignItems\":\"center\""
+    Align.End -> b",\"alignItems\":\"flex-end\""
+    Align.Stretch -> b",\"alignItems\":\"stretch\""
+  })
+  if (bg != 0xFFFFFFu32) { this.rgb(b",\"backgroundColor\":", bg) }
+  this.o.append(b"},\"c\":[")
+}
+fun Ui.close(&mut this) { this.o.append(b"]}") }
+
+// The whole screen, inside the safe area. main.clvr puts `view` in one.
+fun Ui.screen(&mut this, body: (&mut Ui).() -> Unit) {
+  this.o.append(b"{\"t\":\"Screen\",\"k\":0,\"p\":{\"flex\":1,\"backgroundColor\":\"#ffffff\"},\"c\":[")
+  body(this)
+  this.close()
+}
+// Children from top to bottom.
+fun Ui.column(&mut this, key: U32 = 0u32, gap: U32 = 0u32, pad: U32 = 0u32, grow: Bool = false, align: Align = Align.Stretch, bg: U32 = 0xFFFFFFu32, round: U32 = 0u32, body: (&mut Ui).() -> Unit) {
+  this.box(b"View", key, false, gap, pad, grow, align, bg, round)
+  body(this)
+  this.close()
+}
+// Children from left to right.
+fun Ui.row(&mut this, key: U32 = 0u32, gap: U32 = 0u32, pad: U32 = 0u32, grow: Bool = false, align: Align = Align.Center, bg: U32 = 0xFFFFFFu32, round: U32 = 0u32, body: (&mut Ui).() -> Unit) {
+  this.box(b"View", key, true, gap, pad, grow, align, bg, round)
+  body(this)
+  this.close()
+}
+// Fills the space that is left and scrolls its children vertically.
+fun Ui.scroll(&mut this, gap: U32 = 0u32, pad: U32 = 0u32, body: (&mut Ui).() -> Unit) {
+  this.box(b"Scroll", 0u32, false, gap, pad, false, Align.Stretch, 0xFFFFFFu32, 0u32)
+  body(this)
+  this.close()
+}
+fun Ui.text(&mut this, value: &String, size: U32 = 16u32, color: U32 = 0x111111u32, bold: Bool = false, grow: Bool = false) {
+  this.open(b"Text", 0u32)
+  this.num(b",\"p\":{\"accessible\":true,\"fontSize\":", size)
+  this.rgb(b",\"color\":", color)
+  if (bold) { this.o.append(b",\"fontWeight\":\"700\"") }
+  if (grow) { this.o.append(b",\"flex\":1") }
+  this.str(b"},\"s\":", value)
+  this.o.append(b"}")
+}
+// `label` is what a screen reader says; it defaults to the title.
+fun Ui.button(&mut this, title: &String, onPress: Msg, label: String = "", color: U32 = 0x0A5CFFu32, bg: U32 = 0xEEF4FFu32) {
+  this.open(b"View", 0u32)
+  this.msg(b",\"a\":", onPress)
+  this.rgb(b",\"p\":{\"padding\":12,\"minWidth\":48,\"alignItems\":\"center\",\"borderRadius\":12,\"accessible\":true,\"accessibilityRole\":\"button\",\"backgroundColor\":", bg)
+  if (label.utf8.len > 0u64) { this.str(b",\"accessibilityLabel\":", label) } else { this.str(b",\"accessibilityLabel\":", title) }
+  this.rgb(b"},\"c\":[{\"t\":\"Text\",\"k\":0,\"p\":{\"fontSize\":17,\"color\":", color)
+  this.str(b"},\"s\":", title)
+  this.o.append(b"}]}")
+}
+fun Ui.field(&mut this, value: &String, label: &String, onChange: Msg, grow: Bool) {
+  this.open(b"Input", 0u32)
+  this.msg(b",\"a\":", onChange)
+  this.str(b",\"p\":{\"height\":44,\"paddingLeft\":12,\"paddingRight\":12,\"fontSize\":17,\"color\":\"#111111\",\"borderRadius\":12,\"backgroundColor\":\"#f2f2f5\",\"accessible\":true,\"accessibilityLabel\":", label)
+  this.str(b",\"placeholder\":", label)
+  if (grow) { this.o.append(b",\"flex\":1") }
+}
+// One line of text the user can edit. `onChange` runs on every edit and `onSubmit` on return;
+// the typed text arrives as the third argument of `update`.
+fun Ui.input(&mut this, value: &String, label: &String, onChange: Msg, onSubmit: Msg, grow: Bool = false) {
+  this.field(value, label, onChange, grow)
+  this.msg(b"},\"e\":", onSubmit)
+  this.str(b",\"s\":", value)
+  this.o.append(b"}")
+}
+// A whole number the user can edit, on the number keyboard. Zero shows as an empty field.
+// In `update`, `toNumber(text)` is what was typed.
+fun Ui.number(&mut this, value: U32, label: &String, onChange: Msg, grow: Bool = false) {
+  val shown = if (value == 0) { "" } else { "${value}" }
+  this.field(shown, label, onChange, grow)
+  this.str(b",\"keyboardType\":\"number-pad\"},\"s\":", shown)
+  this.o.append(b"}")
+}
+// The whole number in a text, or 0: "₹2,450.75" is 2450. Too big a number is the biggest U32.
+// shortcut: reads only 0-9 and takes a comma for a thousands mark, so "24,50" is 2450.
+fun toNumber(text: &String): U32 {
+  var total = 0u64
+  var started = false
+  var ended = false
+  val typed = text.utf8
+  for (c in typed) {
+    if (c >= 48 && c <= 57) {
+      if (!ended && total <= 4294967295) { total = total * 10 + (c - 48).toU64() }
+      started = true
+    } else { if (started && c != 44 && c != 32) { ended = true } }
+  }
+  if (total > 4294967295) { 4294967295 } else { total.truncU32() }
+}
+// `alt` is required: it is what a screen reader says.
+fun Ui.image(&mut this, url: &String, alt: &String, width: U32, height: U32, round: U32 = 0u32) {
+  this.open(b"Image", 0u32)
+  this.num(b",\"p\":{\"width\":", width)
+  this.num(b",\"height\":", height)
+  this.num(b",\"borderRadius\":", round)
+  this.str(b",\"accessible\":true,\"accessibilityRole\":\"image\",\"accessibilityLabel\":", alt)
+  this.str(b"},\"s\":", url)
+  this.o.append(b"}")
+}

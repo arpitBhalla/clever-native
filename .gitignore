@@ -1,0 +1,4 @@
+.DS_Store
+node_modules/
+template/clever/generated/
+template/modules/clever-core/ios/app.*

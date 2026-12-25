@@ -1,0 +1,22 @@
+{
+  "name": "clever-native",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Write phone apps in CleverLang, with rules that are proven before the app builds.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "clever-native": "cli/clever-native.mjs"
+  },
+  "files": [
+    "cli",
+    "template",
+    "examples"
+  ],
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}
