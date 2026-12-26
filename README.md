@@ -61,9 +61,10 @@ Not built. The app keeps its last proven version.
 
 ## 🚀 Quick start
 
-You need a Mac with Xcode and CocoaPods, Node 22.18 or newer, and Docker. CleverNative isn't on npm yet, so run it from a copy of this repository:
+You need a Mac with Xcode and CocoaPods, Node 22.18 or newer, and Docker. CleverNative isn't on npm yet, so clone this repository first:
 
 ```sh
+git clone https://github.com/arpitBhalla/clever-native.git
 node clever-native/cli/clever-native.mjs new my-app
 cd my-app
 npx clever-native dev
